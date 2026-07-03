@@ -110,6 +110,8 @@ const allScreens={
   'schedule':document.getElementById('screen-schedule'),
   'schedule-detail':document.getElementById('screen-schedule-detail'),
   'wheel-grades':document.getElementById('screen-wheel-grades'),
+  'wheel-schedules':document.getElementById('screen-wheel-schedules'),
+  'wheel-students':document.getElementById('screen-wheel-students'),
   'wheel':document.getElementById('screen-wheel'),
   'hoc-phi':document.getElementById('screen-hoc-phi'),
   'hoc-sinh':document.getElementById('screen-hoc-sinh'),
@@ -119,7 +121,8 @@ const allScreens={
 const titles={
   'grades':'Lớp học','roster':'Grade',
   'schedule':'Lịch dạy','schedule-detail':'Lịch dạy',
-  'wheel-grades':'Name Wheel','wheel':'Name Wheel',
+  'wheel-grades':'Random','wheel-schedules':'Chọn lịch học',
+  'wheel-students':'Danh sách đua','wheel':'Đua vịt',
   'hoc-phi':'Học phí','hoc-phi-detail':'Học phí',
   'giao-vien':'Giáo viên','hoc-sinh':'Học sinh'
 };
@@ -141,6 +144,8 @@ function showScreen(name,opts={}){
   if(name==='schedule') renderScheduleOverview();
   if(name==='schedule-detail') renderScheduleDetail();
   if(name==='wheel-grades') renderWheelGrades();
+  if(name==='wheel-schedules') renderWheelSchedules();
+  if(name==='wheel-students') renderWheelStudents();
   if(name==='wheel') renderWheel();
   if(name==='hoc-phi') renderHocPhi();
   if(name==='hoc-phi-detail'){ hpActiveScheduleFilter=null; renderHocPhiDetail(); }
@@ -1405,97 +1410,211 @@ function renderWheelGrades(){
   });
 }
 
+/* ── Random tab state ── */
+let activeWheelScheduleId=null;
+let wheelCustomList=null; // array of {id, studentName} for the race
+let raceWinnersThisSession=[]; // ids removed this session
+let raceRunning=false;
+let raceAnimFrame=null;
+let raceFinishOrder=[]; // tracks 1st 2nd 3rd
+
 function getDuckStudents(){
-  if(wheelCustomList) return wheelCustomList;
-  const removed=(state.wheelRemoved||{})[activeWheelScheduleId||('grade_'+activeGrade)]||[];
-  let students;
-  if(activeWheelScheduleId){
-    const sc=(state.schedules||[]).find(x=>x.id===activeWheelScheduleId);
-    students=(sc?.studentIds||[]).map(id=>(state.students||[]).find(x=>x.id===id)).filter(Boolean);
-  }else{
-    students=studentsInGrade(activeGrade);
-  }
-  return students.filter(s=>!removed.includes(s.id));
+  if(wheelCustomList) return wheelCustomList.filter(s=>!raceWinnersThisSession.includes(s.id));
+  return [];
 }
 
-function renderWheel(){
-  raceRunning=false;
-  if(raceAnimFrame) cancelAnimationFrame(raceAnimFrame);
-  document.getElementById('duckResult').textContent='';
-  document.getElementById('raceStartBtn').textContent='🏁 Bắt đầu đua!';
-  document.getElementById('raceStartBtn').disabled=false;
+/* ── Screen 1: Grade → Schedule picker ── */
+function renderWheelGrades(){
+  const list=document.getElementById('wheelGradeList');
+  if(!list) return;
+  list.innerHTML='';
+  GRADES.forEach(g=>{
+    const count=studentsInGrade(g).length;
+    const li=document.createElement('li');
+    li.className='grade-card';
+    li.innerHTML=`<span class="grade-num">Grade ${g}</span>
+      <span class="grade-label">${count} học sinh</span>`;
+    li.addEventListener('click',()=>{
+      activeGrade=g;
+      activeWheelScheduleId=null;
+      navigateTo('wheel-schedules',{title:`Grade ${g} · Chọn lịch`,showBack:true});
+    });
+    list.appendChild(li);
+  });
+}
 
-  // schedule chips
-  let chipContainer=document.getElementById('wheelSchedChips');
-  if(!chipContainer){
-    chipContainer=document.createElement('div');
-    chipContainer.id='wheelSchedChips';
-    chipContainer.style.cssText='display:flex;flex-wrap:wrap;gap:8px;padding:0 0 14px;justify-content:center';
-    document.getElementById('screen-wheel').insertBefore(chipContainer,document.getElementById('duckRaceWrap'));
-  }
-  chipContainer.innerHTML='';
-
-  const gradeScheds=(state.schedules||[]).filter(s=>s.grade===activeGrade);
-  const allChip=document.createElement('button');
-  allChip.className='schedule-chip';
-  allChip.style.background=activeWheelScheduleId===null?'var(--green-deep)':'var(--slate)';
-  allChip.textContent='Tất cả';
-  allChip.addEventListener('click',()=>{ activeWheelScheduleId=null; wheelCustomList=null; renderWheel(); });
-  chipContainer.appendChild(allChip);
-  gradeScheds.forEach(s=>{
+/* ── Screen 2: Schedule picker ── */
+function renderWheelSchedules(){
+  const list=document.getElementById('wheelSchedList');
+  const empty=document.getElementById('wheelSchedEmpty');
+  list.innerHTML='';
+  const scheds=(state.schedules||[]).filter(s=>s.grade===activeGrade);
+  empty.hidden=scheds.length>0;
+  scheds.forEach((s,i)=>{
     const idx=(state.schedules||[]).indexOf(s)%SCHED_COLORS.length;
     const color=SCHED_COLORS[idx];
-    const chip=document.createElement('button');
-    chip.className='schedule-chip';
-    chip.style.background=activeWheelScheduleId===s.id?color:color+'99';
-    chip.textContent=s.name;
-    chip.addEventListener('click',()=>{ activeWheelScheduleId=s.id; wheelCustomList=null; renderWheel(); });
-    chipContainer.appendChild(chip);
+    const li=document.createElement('li');
+    li.className='grade-card';
+    li.style.borderLeft=`5px solid ${color}`;
+    const count=(s.studentIds||[]).length;
+    li.innerHTML=`<span class="grade-num" style="font-size:18px">${escapeHtml(s.name)}</span>
+      <span class="grade-label">${count} học sinh · ${s.teacherName||'Chưa có GV'}</span>`;
+    li.addEventListener('click',()=>{
+      activeWheelScheduleId=s.id;
+      raceWinnersThisSession=[];
+      wheelCustomList=null;
+      navigateTo('wheel-students',{title:s.name,showBack:true});
+    });
+    list.appendChild(li);
   });
-  const editBtn=document.createElement('button');
-  editBtn.className='btn-icon small';
-  editBtn.style.cssText='background:var(--chalk-dim);color:var(--green-deep)';
-  editBtn.textContent='✏️';
-  editBtn.addEventListener('click',openWheelEditModal);
-  chipContainer.appendChild(editBtn);
-
-  buildDuckLanes();
 }
 
+/* ── Screen 3: Two-panel student list ── */
+function renderWheelStudents(){
+  const sc=(state.schedules||[]).find(x=>x.id===activeWheelScheduleId);
+  if(!sc) return;
+
+  // Build join list from schedule's students
+  const joinIds=new Set(sc.studentIds||[]);
+  const allGradeStudents=studentsInGrade(activeGrade);
+  const joinStudents=allGradeStudents
+    .filter(s=>joinIds.has(s.id))
+    .map(s=>({id:s.id,studentName:s.studentName,temp:false}));
+  const notJoinStudents=allGradeStudents
+    .filter(s=>!joinIds.has(s.id))
+    .map(s=>({id:s.id,studentName:s.studentName,temp:false}));
+
+  // Store in wheelCustomList for race
+  wheelCustomList=[...joinStudents];
+
+  renderTwoPanels(wheelCustomList, notJoinStudents);
+}
+
+function renderTwoPanels(joinList, notJoinList){
+  const joinEl=document.getElementById('joinList');
+  const notJoinEl=document.getElementById('notJoinList');
+  joinEl.innerHTML='';
+  notJoinEl.innerHTML='';
+
+  joinList.forEach((s,i)=>{
+    const li=document.createElement('li');
+    li.className='panel-student-item';
+    li.innerHTML=`<span>${escapeHtml(s.studentName)}${s.temp?' <em style="color:var(--slate);font-size:11px">(tạm)</em>':''}</span>
+      <button class="panel-move-btn" title="Chuyển sang Không tham gia">→</button>
+      <button class="panel-remove-btn" title="Xóa">✕</button>`;
+    li.querySelector('.panel-move-btn').addEventListener('click',()=>{
+      notJoinList.push(s);
+      joinList.splice(i,1);
+      wheelCustomList=[...joinList];
+      renderTwoPanels(joinList,notJoinList);
+    });
+    li.querySelector('.panel-remove-btn').addEventListener('click',()=>{
+      joinList.splice(i,1);
+      wheelCustomList=[...joinList];
+      renderTwoPanels(joinList,notJoinList);
+    });
+    joinEl.appendChild(li);
+  });
+
+  notJoinList.forEach((s,i)=>{
+    const li=document.createElement('li');
+    li.className='panel-student-item';
+    li.innerHTML=`<span>${escapeHtml(s.studentName)}</span>
+      <button class="panel-move-btn" title="Thêm vào Tham gia">←</button>`;
+    li.querySelector('.panel-move-btn').addEventListener('click',()=>{
+      joinList.push(s);
+      notJoinList.splice(i,1);
+      wheelCustomList=[...joinList];
+      renderTwoPanels(joinList,notJoinList);
+    });
+    notJoinEl.appendChild(li);
+  });
+}
+
+// Add temporary name
+document.getElementById('addTempNameBtn').addEventListener('click',()=>{
+  const input=document.getElementById('addTempName');
+  const name=input.value.trim();
+  if(!name) return;
+  if(!wheelCustomList) wheelCustomList=[];
+  wheelCustomList.push({id:'temp_'+uid(),studentName:name,temp:true});
+  input.value='';
+  // re-render with current not-join list
+  const sc=(state.schedules||[]).find(x=>x.id===activeWheelScheduleId);
+  const allGrade=studentsInGrade(activeGrade);
+  const joinIds=new Set(wheelCustomList.map(s=>s.id));
+  const notJoin=allGrade.filter(s=>!joinIds.has(s.id))
+    .map(s=>({id:s.id,studentName:s.studentName,temp:false}));
+  renderTwoPanels(wheelCustomList,notJoin);
+});
+document.getElementById('addTempName').addEventListener('keydown',e=>{
+  if(e.key==='Enter') document.getElementById('addTempNameBtn').click();
+});
+
+document.getElementById('startRaceFromListBtn').addEventListener('click',()=>{
+  if(!wheelCustomList||wheelCustomList.length===0){
+    alert('Danh sách tham gia trống!'); return;
+  }
+  raceWinnersThisSession=[];
+  raceFinishOrder=[];
+  navigateTo('wheel',{title:'Đua vịt',showBack:false});
+});
+
+/* ── Screen 4: Duck Race ── */
 const DUCK_LANE_H=52;
 const DUCK_COLORS=['#F4C430','#FF6B6B','#4ECDC4','#45B7D1','#96CEB4','#FFEAA7','#DDA0DD','#98D8C8','#F7DC6F'];
 let duckCanvas=document.getElementById('duckCanvas');
 let duckCtx=duckCanvas?duckCanvas.getContext('2d'):null;
 let duckRaceData=[];
 let waveOffset=0;
+const DUCK_BODY_R=19; // 1.5x base size
+const DUCK_HEAD_R=12;
+let isFullscreen=false;
+let fsRemoveWinner=false;
+
+function renderWheel(){
+  raceRunning=false;
+  raceFinishOrder=[];
+  if(raceAnimFrame){ cancelAnimationFrame(raceAnimFrame); raceAnimFrame=null; }
+  document.getElementById('duckResult').textContent='';
+  document.getElementById('raceStartBtn').textContent='🏁 Bắt đầu đua!';
+  document.getElementById('raceStartBtn').disabled=false;
+  buildDuckLanes();
+}
 
 function buildDuckLanes(){
+  duckCanvas=document.getElementById('duckCanvas');
+  duckCtx=duckCanvas?duckCanvas.getContext('2d'):null;
   const students=getDuckStudents();
   document.getElementById('wheelEmpty').hidden=students.length>0;
   document.getElementById('raceStartBtn').style.display=students.length>0?'':'none';
   document.getElementById('duckResult').textContent='';
+  if(!duckCanvas||students.length===0) return;
 
-  // re-grab canvas each time screen becomes visible — fixes width=0 bug
-  duckCanvas=document.getElementById('duckCanvas');
-  duckCtx=duckCanvas?duckCanvas.getContext('2d'):null;
-  if(!duckCanvas) return;
-
-  const laneCount=students.length;
-  // use window width as fallback if element not yet laid out
-  const W=Math.max(duckCanvas.parentElement.offsetWidth||0, window.innerWidth-40, 300);
-  const H=Math.max(180, laneCount*DUCK_LANE_H+40);
+  const W=Math.max(duckCanvas.parentElement.offsetWidth||0,window.innerWidth-40,300);
+  const H=Math.max(220, students.length*DUCK_LANE_H+60);
   duckCanvas.width=W;
   duckCanvas.height=H;
   duckCanvas.style.height=H+'px';
 
+  // All ducks start close together in the middle vertically
+  const midY=H/2;
   duckRaceData=students.map((s,i)=>({
     id:s.id,
     name:s.studentName,
     x:30,
-    y:30+i*DUCK_LANE_H,
+    y:midY+(i-students.length/2)*12, // clustered start
+    targetY:midY+(i-students.length/2)*12,
     color:DUCK_COLORS[i%DUCK_COLORS.length],
     bobOffset:Math.random()*Math.PI*2,
     finished:false,
+    colliding:false,
+    collisionTimer:0,
+    baseSpeed:0.9+Math.random()*1.8,
+    burstTimer:Math.floor(Math.random()*60),
+    burstDuration:0,
+    burstSpeed:0,
+    lateBoost:false,
   }));
 
   drawDuckRace();
@@ -1519,34 +1638,26 @@ function roundRect(ctx,x,y,w,h,r){
 function drawDuckRace(){
   if(!duckCtx) return;
   const W=duckCanvas.width, H=duckCanvas.height;
-  const finishX=W-30;
-  duckCtx.clearRect(0,0,W,H);
+  const finishX=W-36;
 
+  // River background
   const grad=duckCtx.createLinearGradient(0,0,0,H);
   grad.addColorStop(0,'#5BB8D4');
   grad.addColorStop(1,'#2E86AB');
   duckCtx.fillStyle=grad;
   duckCtx.fillRect(0,0,W,H);
 
-  duckRaceData.forEach(d=>{
-    duckCtx.strokeStyle='rgba(255,255,255,0.15)';
+  // Water ripple lines (decorative only, not lane dividers)
+  for(let y=20;y<H;y+=28){
+    duckCtx.strokeStyle='rgba(255,255,255,0.08)';
     duckCtx.lineWidth=1;
     duckCtx.beginPath();
-    duckCtx.moveTo(0,d.y+DUCK_LANE_H/2);
-    duckCtx.lineTo(W,d.y+DUCK_LANE_H/2);
+    duckCtx.moveTo(0,y+Math.sin(waveOffset+y*0.1)*3);
+    duckCtx.lineTo(W,y+Math.sin(waveOffset+y*0.1+1)*3);
     duckCtx.stroke();
+  }
 
-    if(!d.finished&&raceRunning){
-      duckCtx.strokeStyle='rgba(255,255,255,0.3)';
-      duckCtx.lineWidth=1.5;
-      for(let r=1;r<=3;r++){
-        duckCtx.beginPath();
-        duckCtx.ellipse(d.x-10-r*8, d.y+4, r*4, r*2, 0, 0, Math.PI*2);
-        duckCtx.stroke();
-      }
-    }
-  });
-
+  // Finish line (checkered)
   const checkH=10;
   for(let row=0;row<Math.ceil(H/checkH);row++){
     for(let col=0;col<2;col++){
@@ -1554,131 +1665,286 @@ function drawDuckRace(){
       duckCtx.fillRect(finishX+col*4,row*checkH,4,checkH);
     }
   }
-  duckCtx.font='18px serif';
-  duckCtx.fillText('🏁',finishX-4,20);
+  duckCtx.font='20px serif';
+  duckCtx.fillText('🏁',finishX-4,22);
 
+  // Draw ducks
   duckRaceData.forEach(d=>{
     const bob=Math.sin(waveOffset+d.bobOffset)*3;
     const y=d.y+bob;
 
+    // Splash/ripple behind duck when moving
+    if(!d.finished&&raceRunning){
+      duckCtx.strokeStyle='rgba(255,255,255,0.35)';
+      duckCtx.lineWidth=1.5;
+      for(let r=1;r<=3;r++){
+        duckCtx.beginPath();
+        duckCtx.ellipse(d.x-DUCK_BODY_R-r*7,y+4,r*4,r*2,0,0,Math.PI*2);
+        duckCtx.stroke();
+      }
+    }
+
+    // Collision flash
+    if(d.collisionTimer>0){
+      duckCtx.fillStyle='rgba(255,100,0,0.4)';
+      duckCtx.beginPath();
+      duckCtx.arc(d.x,y,DUCK_BODY_R+6,0,Math.PI*2);
+      duckCtx.fill();
+    }
+
+    // Body
     duckCtx.fillStyle=d.color;
     duckCtx.beginPath();
-    duckCtx.ellipse(d.x,y+18,13,10,0,0,Math.PI*2);
+    duckCtx.ellipse(d.x,y+DUCK_BODY_R*0.6,DUCK_BODY_R,DUCK_BODY_R*0.75,0,0,Math.PI*2);
     duckCtx.fill();
 
+    // Head
     duckCtx.beginPath();
-    duckCtx.arc(d.x+10,y+10,8,0,Math.PI*2);
+    duckCtx.arc(d.x+DUCK_BODY_R*0.7,y-DUCK_BODY_R*0.2,DUCK_HEAD_R,0,Math.PI*2);
     duckCtx.fill();
 
-    duckCtx.fillStyle='#333';
+    // Eye
+    duckCtx.fillStyle='#222';
     duckCtx.beginPath();
-    duckCtx.arc(d.x+14,y+8,2,0,Math.PI*2);
+    duckCtx.arc(d.x+DUCK_BODY_R*0.7+7,y-DUCK_BODY_R*0.2-3,2.5,0,Math.PI*2);
     duckCtx.fill();
 
+    // Beak
     duckCtx.fillStyle='#FF8C00';
     duckCtx.beginPath();
-    duckCtx.moveTo(d.x+20,y+10);
-    duckCtx.lineTo(d.x+26,y+9);
-    duckCtx.lineTo(d.x+20,y+13);
+    duckCtx.moveTo(d.x+DUCK_BODY_R*0.7+DUCK_HEAD_R,y-DUCK_BODY_R*0.2);
+    duckCtx.lineTo(d.x+DUCK_BODY_R*0.7+DUCK_HEAD_R+10,y-DUCK_BODY_R*0.2-2);
+    duckCtx.lineTo(d.x+DUCK_BODY_R*0.7+DUCK_HEAD_R,y-DUCK_BODY_R*0.2+5);
     duckCtx.closePath();
     duckCtx.fill();
 
-    const wingAngle=Math.sin(waveOffset*2+d.bobOffset)*0.3;
-    duckCtx.fillStyle=d.color==='#F4C430'?'#D4A017':d.color+'CC';
+    // Wing flap
+    const wingAngle=Math.sin(waveOffset*2+d.bobOffset)*0.35;
+    duckCtx.fillStyle=d.color+'BB';
     duckCtx.save();
-    duckCtx.translate(d.x+2,y+16);
+    duckCtx.translate(d.x,y+DUCK_BODY_R*0.3);
     duckCtx.rotate(wingAngle);
     duckCtx.beginPath();
-    duckCtx.ellipse(0,0,8,4,0.3,0,Math.PI*2);
+    duckCtx.ellipse(0,0,DUCK_BODY_R*0.7,DUCK_BODY_R*0.35,0.3,0,Math.PI*2);
     duckCtx.fill();
     duckCtx.restore();
 
-    const nameText=d.name.length>12?d.name.slice(0,11)+'…':d.name;
-    duckCtx.font='bold 11px sans-serif';
+    // Name tag
+    const nameText=d.name.length>10?d.name.slice(0,9)+'…':d.name;
+    duckCtx.font=`bold ${isFullscreen?13:11}px sans-serif`;
     const tw=duckCtx.measureText(nameText).width;
-    const tagX=d.x+28, tagY=y+8;
-    duckCtx.fillStyle='rgba(0,0,0,0.5)';
-    roundRect(duckCtx,tagX-3,tagY-10,tw+8,16,4);
+    const tagX=d.x+DUCK_BODY_R*0.7+DUCK_HEAD_R+14;
+    const tagY=y-DUCK_BODY_R*0.2;
+    duckCtx.fillStyle='rgba(0,0,0,0.55)';
+    roundRect(duckCtx,tagX-3,tagY-11,tw+8,17,4);
     duckCtx.fillStyle='#fff';
     duckCtx.fillText(nameText,tagX+1,tagY+2);
+
+    // Winner crown
+    if(raceFinishOrder[0]&&raceFinishOrder[0].id===d.id){
+      duckCtx.font='18px serif';
+      duckCtx.fillText('👑',d.x-10,y-DUCK_BODY_R-4);
+    }
   });
 }
 
+function drawPodium(){
+  if(!duckCtx) return;
+  const W=duckCanvas.width, H=duckCanvas.height;
+  duckCtx.clearRect(0,0,W,H);
+
+  // Dark celebration background
+  const grad=duckCtx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0,'#1a3a2a');
+  grad.addColorStop(1,'#0d1f16');
+  duckCtx.fillStyle=grad;
+  duckCtx.fillRect(0,0,W,H);
+
+  // Confetti
+  for(let i=0;i<60;i++){
+    duckCtx.fillStyle=DUCK_COLORS[i%DUCK_COLORS.length];
+    duckCtx.fillRect(
+      (Math.sin(i*137)*0.5+0.5)*W,
+      (Math.cos(i*97)*0.5+0.5)*H*0.7,
+      6,6
+    );
+  }
+
+  // Title
+  duckCtx.fillStyle='#F4C430';
+  duckCtx.font=`bold ${Math.floor(W/15)}px sans-serif`;
+  duckCtx.textAlign='center';
+  duckCtx.fillText('🏆 Kết quả đua! 🏆',W/2,50);
+
+  const count=Math.min(raceFinishOrder.length,3);
+  if(count===0) return;
+
+  // Podium positions: 1st center, 2nd left, 3rd right
+  const positions=[
+    {label:'1st 🥇',x:W/2,podH:120,y:H-120,color:'#F4C430'},
+    {label:'2nd 🥈',x:W*0.25,podH:80,y:H-80,color:'#C0C0C0'},
+    {label:'3rd 🥉',x:W*0.75,podH:60,y:H-60,color:'#CD7F32'},
+  ];
+
+  positions.slice(0,count).forEach((pos,rank)=>{
+    const duck=raceFinishOrder[rank];
+    const duckColor=DUCK_COLORS[duckRaceData.findIndex(d=>d.id===duck.id)%DUCK_COLORS.length];
+
+    // Podium block
+    duckCtx.fillStyle=pos.color;
+    duckCtx.fillRect(pos.x-50,H-pos.podH,100,pos.podH);
+    duckCtx.fillStyle='rgba(0,0,0,0.2)';
+    duckCtx.fillRect(pos.x-50,H-pos.podH,100,4);
+
+    // Rank label on podium
+    duckCtx.fillStyle='#fff';
+    duckCtx.font=`bold ${Math.floor(W/25)}px sans-serif`;
+    duckCtx.textAlign='center';
+    duckCtx.fillText(pos.label,pos.x,H-pos.podH/2+8);
+
+    // Mini duck on podium
+    const dy=H-pos.podH-40;
+    duckCtx.fillStyle=duckColor;
+    duckCtx.beginPath();
+    duckCtx.ellipse(pos.x,dy+10,16,12,0,0,Math.PI*2);
+    duckCtx.fill();
+    duckCtx.beginPath();
+    duckCtx.arc(pos.x+12,dy-4,10,0,Math.PI*2);
+    duckCtx.fill();
+    duckCtx.fillStyle='#FF8C00';
+    duckCtx.beginPath();
+    duckCtx.moveTo(pos.x+22,dy-4);
+    duckCtx.lineTo(pos.x+28,dy-5);
+    duckCtx.lineTo(pos.x+22,dy);
+    duckCtx.closePath();
+    duckCtx.fill();
+
+    // Duck name
+    duckCtx.fillStyle='#fff';
+    duckCtx.font=`bold ${Math.floor(W/28)}px sans-serif`;
+    duckCtx.textAlign='center';
+    const shortName=duck.name.length>10?duck.name.slice(0,9)+'…':duck.name;
+    duckCtx.fillText(shortName,pos.x,dy-24);
+  });
+
+  duckCtx.textAlign='left'; // reset
+}
+
+// Start race button (normal mode)
 document.getElementById('raceStartBtn').addEventListener('click',()=>{
   if(raceRunning) return;
   const students=getDuckStudents();
   if(students.length===0) return;
+  beginCountdown(students);
+});
 
+function beginCountdown(students){
   let count=3;
   document.getElementById('raceStartBtn').disabled=true;
   document.getElementById('duckResult').textContent=`${count}...`;
-  const countInterval=setInterval(()=>{
+  const iv=setInterval(()=>{
     count--;
     if(count>0) document.getElementById('duckResult').textContent=`${count}...`;
     else if(count===0) document.getElementById('duckResult').textContent='🏁 Bắt đầu!';
-    else{
-      clearInterval(countInterval);
-      document.getElementById('duckResult').textContent='';
-      startDuckRace(students);
-    }
+    else{ clearInterval(iv); document.getElementById('duckResult').textContent=''; startDuckRace(students); }
   },800);
-});
+}
 
 function startDuckRace(students){
   raceRunning=true;
   document.getElementById('raceStartBtn').textContent='🏃 Đang đua...';
   const W=duckCanvas.width;
-  const finishX=W-30;
+  const finishX=W-36;
   const winnerIdx=Math.floor(Math.random()*students.length);
 
   duckRaceData.forEach((d,i)=>{
-    d.baseSpeed=0.8+Math.random()*2;
+    d.baseSpeed=0.9+Math.random()*1.8;
     d.burstTimer=Math.floor(Math.random()*60);
     d.burstDuration=0;
     d.burstSpeed=0;
     d.lateBoost=i===winnerIdx;
     d.finished=false;
+    d.collisionTimer=0;
     d.x=30;
   });
 
   function frame(){
-    waveOffset+=0.08;
-    const maxX=Math.max(...duckRaceData.filter(d=>!d.finished).map(d=>d.x));
-    let winner=null;
+    waveOffset+=0.07;
+    const H=duckCanvas.height;
+    const active=duckRaceData.filter(d=>!d.finished);
+    const maxX=active.length?Math.max(...active.map(d=>d.x)):0;
+    let firstFinisher=null;
 
-    duckRaceData.forEach(d=>{
+    duckRaceData.forEach((d,i)=>{
       if(d.finished) return;
+
+      // Speed burst logic
       if(d.burstDuration>0){ d.burstDuration--; }
       else if(--d.burstTimer<=0){
-        d.burstTimer=20+Math.floor(Math.random()*80);
+        d.burstTimer=20+Math.floor(Math.random()*70);
         const r=Math.random();
-        if(r<0.4){ d.burstSpeed=1+Math.random()*2; d.burstDuration=10+Math.floor(Math.random()*25); }
+        if(r<0.4){ d.burstSpeed=1+Math.random()*2; d.burstDuration=10+Math.floor(Math.random()*20); }
         else if(r<0.6){ d.burstSpeed=-0.2; d.burstDuration=8; }
         else d.burstSpeed=0;
       }
+
+      // Late boost for pre-determined winner
       const progress=d.x/finishX;
-      const lateBoost=(d.lateBoost&&progress>0.6&&d.x<maxX-15)?1.5:0;
-      const speed=Math.max(0.2,d.baseSpeed+d.burstSpeed+lateBoost+(Math.random()-0.4)*0.3);
-      d.x=Math.min(d.x+speed, finishX+5);
-      if(d.x>=finishX){ d.finished=true; if(!winner) winner=d; }
+      const lateBoost=(d.lateBoost&&progress>0.65&&d.x<maxX-10)?1.8:0;
+
+      // Collision slowdown
+      let collisionPenalty=0;
+      if(d.collisionTimer>0){ d.collisionTimer--; collisionPenalty=d.baseSpeed*0.5; }
+
+      const speed=Math.max(0.2,d.baseSpeed+d.burstSpeed+lateBoost-collisionPenalty+(Math.random()-0.4)*0.3);
+      d.x=Math.min(d.x+speed,finishX+5);
+
+      // Lane drift — 50% chance per 30 frames
+      if(Math.random()<0.017){ // ~50% per 30 frames
+        const driftRange=H-80;
+        d.targetY=40+Math.random()*driftRange;
+      }
+      // Smoothly move toward targetY
+      d.y+=(d.targetY-d.y)*0.04;
+
+      // Collision detection — 5% chance per frame when close
+      duckRaceData.forEach((other,j)=>{
+        if(j===i||other.finished) return;
+        const dist=Math.hypot(d.x-other.x, d.y-other.y);
+        if(dist<DUCK_BODY_R*2.5&&Math.random()<0.05){
+          d.collisionTimer=20;
+          other.collisionTimer=20;
+        }
+      });
+
+      if(d.x>=finishX){
+        d.finished=true;
+        raceFinishOrder.push({id:d.id,name:d.name});
+        if(!firstFinisher) firstFinisher=d;
+      }
     });
 
     drawDuckRace();
 
-    if(winner){
-      raceRunning=false;
-      const winStudent=students.find(s=>s.id===winner.id);
-      document.getElementById('duckResult').textContent=`🏆 ${winner.name} thắng!`;
-      document.getElementById('raceStartBtn').disabled=false;
-      document.getElementById('raceStartBtn').textContent='🏁 Đua lại!';
-      if(document.getElementById('removeOnPick').checked&&winStudent){
-        const key=activeWheelScheduleId||('grade_'+activeGrade);
-        if(!state.wheelRemoved) state.wheelRemoved={};
-        if(!state.wheelRemoved[key]) state.wheelRemoved[key]=[];
-        state.wheelRemoved[key].push(winner.id);
-        saveData(); setTimeout(()=>renderWheel(),1500);
-      }
-      if(navigator.vibrate) navigator.vibrate([100,50,200]);
+    if(firstFinisher&&raceFinishOrder.length>=1){
+      // Wait a moment for 2nd and 3rd to cross
+      setTimeout(()=>{
+        raceRunning=false;
+        const winner=raceFinishOrder[0];
+        document.getElementById('duckResult').textContent=`🏆 ${winner.name} thắng!`;
+        document.getElementById('raceStartBtn').disabled=false;
+        document.getElementById('raceStartBtn').textContent='🏁 Đua lại!';
+
+        // Draw podium if 3+ finishers available
+        if(raceFinishOrder.length>=3||duckRaceData.length<3){
+          setTimeout(()=>{
+            drawPodium();
+            if(isFullscreen) showFullscreenOverlay(true);
+          },600);
+        }
+
+        if(navigator.vibrate) navigator.vibrate([100,50,200]);
+      },800);
       return;
     }
     raceAnimFrame=requestAnimationFrame(frame);
@@ -1686,47 +1952,158 @@ function startDuckRace(students){
   raceAnimFrame=requestAnimationFrame(frame);
 }
 
-// Fullscreen for duck race
+// Fullscreen logic
 document.getElementById('duckFullscreenBtn').addEventListener('click',()=>{
   const wrap=document.getElementById('duckRaceWrap');
   if(document.fullscreenElement){
     document.exitFullscreen();
   } else {
-    wrap.requestFullscreen().catch(e=>{
-      // fallback: open in new tab if fullscreen blocked
-      alert('Trình duyệt không cho phép toàn màn hình. Hãy thử nhấn F11.');
+    wrap.requestFullscreen().catch(()=>{
+      alert('Trình duyệt không cho phép toàn màn hình. Hãy thử F11.');
     });
   }
 });
 
-// When fullscreen activates, resize canvas to fill screen
 document.addEventListener('fullscreenchange',()=>{
-  if(document.fullscreenElement){
+  isFullscreen=!!document.fullscreenElement;
+  if(isFullscreen){
     const W=window.screen.width;
     const H=window.screen.height;
     duckCanvas.width=W;
     duckCanvas.height=H;
-    duckCanvas.style.width='100%';
-    duckCanvas.style.height='100%';
-    // recalculate duck Y positions for new height
+    duckCanvas.style.width=W+'px';
+    duckCanvas.style.height=H+'px';
     duckRaceData.forEach((d,i)=>{
-      d.y=40+i*((H-80)/Math.max(duckRaceData.length,1));
+      const newY=80+i*((H-160)/Math.max(duckRaceData.length,1));
+      d.y=newY; d.targetY=newY;
     });
+    showFullscreenOverlay(false);
     drawDuckRace();
   } else {
-    // restore normal size
+    removeFullscreenOverlay();
     buildDuckLanes();
   }
 });
-document.getElementById('resetWheelBtn').addEventListener('click',()=>{
-  const key=activeWheelScheduleId||('grade_'+activeGrade);
-  if(!state.wheelRemoved) state.wheelRemoved={};
-  state.wheelRemoved[key]=[];
-  wheelCustomList=null;
-  saveData(); renderWheel();
-});
 
-document.getElementById('editDuckListBtn').addEventListener('click',openWheelEditModal);
+function showFullscreenOverlay(showResult){
+  removeFullscreenOverlay();
+  const wrap=document.getElementById('duckRaceWrap');
+  const ov=document.createElement('div');
+  ov.id='duckFullscreenOverlay';
+  ov.style.cssText='position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:24px;gap:14px;pointer-events:none;';
+
+  // Big X button (top right)
+  const xBtn=document.createElement('button');
+  xBtn.className='fs-exit-btn';
+  xBtn.textContent='✕';
+  xBtn.style.pointerEvents='all';
+  xBtn.addEventListener('click',()=>{
+    document.exitFullscreen();
+    raceRunning=false;
+    if(raceAnimFrame){ cancelAnimationFrame(raceAnimFrame); raceAnimFrame=null; }
+    raceFinishOrder=[];
+    // Go back to schedule picker
+    setTimeout(()=>{
+      screenHistory=[];
+      showScreen('wheel-schedules',{title:`Grade ${activeGrade} · Chọn lịch`,showBack:true});
+    },100);
+  });
+  ov.appendChild(xBtn);
+
+  if(!showResult){
+    // Show start button overlay
+    const startBtn=document.createElement('button');
+    startBtn.className='fs-start-btn';
+    startBtn.textContent='🏁 Bắt đầu đua!';
+    startBtn.style.pointerEvents='all';
+    startBtn.addEventListener('click',()=>{
+      if(raceRunning) return;
+      const students=getDuckStudents();
+      if(!students.length) return;
+      removeFullscreenOverlay();
+      // countdown drawn on canvas
+      let count=3;
+      const drawCount=()=>{
+        drawDuckRace();
+        duckCtx.fillStyle='rgba(0,0,0,0.5)';
+        duckCtx.fillRect(0,0,duckCanvas.width,duckCanvas.height);
+        duckCtx.fillStyle='#F4C430';
+        duckCtx.font=`bold ${Math.floor(duckCanvas.width/8)}px sans-serif`;
+        duckCtx.textAlign='center';
+        duckCtx.fillText(count>0?`${count}`:'GO!',duckCanvas.width/2,duckCanvas.height/2);
+        duckCtx.textAlign='left';
+      };
+      drawCount();
+      const iv=setInterval(()=>{
+        count--;
+        if(count>=0){ drawCount(); }
+        else{ clearInterval(iv); startDuckRace(students); }
+      },800);
+    });
+    ov.appendChild(startBtn);
+  } else {
+    // Show post-race controls
+    const bottomRow=document.createElement('div');
+    bottomRow.className='fs-bottom-row';
+    bottomRow.style.pointerEvents='all';
+
+    // Remove winner checkbox
+    const checkLabel=document.createElement('label');
+    checkLabel.className='fs-checkbox-label';
+    const checkBox=document.createElement('input');
+    checkBox.type='checkbox';
+    checkBox.checked=fsRemoveWinner;
+    checkBox.addEventListener('change',()=>fsRemoveWinner=checkBox.checked);
+    checkLabel.appendChild(checkBox);
+    checkLabel.appendChild(document.createTextNode('Xóa vịt đã thắng'));
+    bottomRow.appendChild(checkLabel);
+
+    // Race again button
+    const raceAgainBtn=document.createElement('button');
+    raceAgainBtn.className='fs-race-again-btn';
+    raceAgainBtn.textContent='Đua tiếp';
+    raceAgainBtn.style.pointerEvents='all';
+    raceAgainBtn.addEventListener('click',()=>{
+      if(fsRemoveWinner&&raceFinishOrder.length>0){
+        raceWinnersThisSession.push(raceFinishOrder[0].id);
+      }
+      raceFinishOrder=[];
+      const remaining=getDuckStudents();
+      if(remaining.length===0){ alert('Hết học sinh rồi!'); return; }
+      removeFullscreenOverlay();
+      // rebuild duck positions
+      duckRaceData=remaining.map((s,i)=>({
+        ...duckRaceData.find(d=>d.id===s.id)||{},
+        id:s.id, name:s.studentName,
+        x:30,
+        y:80+i*((duckCanvas.height-160)/Math.max(remaining.length,1)),
+        targetY:80+i*((duckCanvas.height-160)/Math.max(remaining.length,1)),
+        color:DUCK_COLORS[i%DUCK_COLORS.length],
+        bobOffset:Math.random()*Math.PI*2,
+        finished:false, collisionTimer:0,
+        baseSpeed:0.9+Math.random()*1.8,
+        burstTimer:Math.floor(Math.random()*60),
+        burstDuration:0, burstSpeed:0, lateBoost:false,
+      }));
+      showFullscreenOverlay(false);
+    });
+    bottomRow.appendChild(raceAgainBtn);
+    ov.appendChild(bottomRow);
+  }
+
+  wrap.appendChild(ov);
+}
+
+function removeFullscreenOverlay(){
+  const ov=document.getElementById('duckFullscreenOverlay');
+  if(ov) ov.remove();
+}
+
+document.getElementById('resetWheelBtn').addEventListener('click',()=>{
+  raceWinnersThisSession=[];
+  raceFinishOrder=[];
+  renderWheel();
+});
 
 function openWheelEditModal(){
   closeAllModals();
