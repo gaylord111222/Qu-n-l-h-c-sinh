@@ -165,6 +165,31 @@
     <ul class="grade-list" id="wheelGradeList"></ul>
   </section>
 
+  <!-- RANDOM: SCHEDULE PICKER (new) -->
+  <section class="screen" id="screen-wheel-schedules" hidden>
+    <p class="empty-state" id="wheelSchedEmpty" hidden>Chưa có lịch học nào trong khối này.</p>
+    <ul class="grade-list" id="wheelSchedList"></ul>
+  </section>
+
+  <!-- RANDOM: TWO-PANEL STUDENT LIST (new) -->
+  <section class="screen" id="screen-wheel-students" hidden>
+    <div class="two-panel-wrap">
+      <div class="two-panel">
+        <div class="two-panel-title" style="background:var(--green-deep);color:var(--chalk)">Danh sách tham gia</div>
+        <div class="two-panel-add">
+          <input type="text" id="addTempName" placeholder="Thêm tên tạm thời…">
+          <button class="btn-icon small" id="addTempNameBtn">+</button>
+        </div>
+        <ul class="panel-student-list" id="joinList"></ul>
+      </div>
+      <div class="two-panel">
+        <div class="two-panel-title" style="background:var(--slate);color:var(--chalk)">Không tham gia</div>
+        <ul class="panel-student-list" id="notJoinList"></ul>
+      </div>
+    </div>
+    <button class="btn-solid" id="startRaceFromListBtn" style="width:100%;margin-top:14px">🏁 Bắt đầu đua!</button>
+  </section>
+
   <!-- RANDOM: DUCK RACE -->
   <section class="screen" id="screen-wheel" hidden>
     <div id="duckRaceWrap">
@@ -174,12 +199,7 @@
     <div class="duck-controls">
       <div class="duck-result" id="duckResult"></div>
       <button class="btn-solid" id="raceStartBtn">🏁 Bắt đầu đua!</button>
-      <label class="wheel-toggle">
-        <input type="checkbox" id="removeOnPick">
-        Xóa học sinh sau khi chọn
-      </label>
       <button class="chip" id="resetWheelBtn">Đặt lại danh sách</button>
-      <button class="btn-icon small" id="editDuckListBtn" style="background:var(--chalk-dim);color:var(--green-deep)">✏️</button>
     </div>
     <p class="empty-state" id="wheelEmpty">Chưa có học sinh trong lịch này.</p>
   </section>
