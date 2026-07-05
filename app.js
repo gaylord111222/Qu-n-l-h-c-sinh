@@ -1384,32 +1384,6 @@ document.getElementById('deleteTeacherBtn').addEventListener('click',()=>{
   }
 });
 
-/* ============================================================
-   DUCK RACE — Random picker
-   ============================================================ */
-let activeWheelScheduleId=null;
-let wheelCustomList=null;
-let raceRunning=false;
-let raceAnimFrame=null;
-
-function renderWheelGrades(){
-  const list=document.getElementById('wheelGradeList');
-  if(!list) return;
-  list.innerHTML='';
-  GRADES.forEach(g=>{
-    const count=studentsInGrade(g).length;
-    const li=document.createElement('li');
-    li.className='grade-card';
-    li.innerHTML=`<span class="grade-num">Grade ${g}</span>
-      <span class="grade-label">${count} học sinh</span>`;
-    li.addEventListener('click',()=>{
-      activeGrade=g;
-      navigateTo('wheel',{title:`Grade ${g} · Random`,showBack:true});
-    });
-    list.appendChild(li);
-  });
-}
-
 /* ── Random tab state ── */
 let activeWheelScheduleId=null;
 let wheelCustomList=null; // array of {id, studentName} for the race
